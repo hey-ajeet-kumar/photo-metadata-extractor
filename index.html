@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Photo Metadata & EXIF Extractor — Free Online Viewer & Remover | Ajeet Kumar</title>
   <meta name="description" content="Extract hidden EXIF metadata, camera details, GPS location, and remove sensitive data from any photo directly in your browser. Built by Ajeet Kumar (AC&SA)." />
-  <script src="https://jsdelivr.net"></script>
+  <script src="https://cdn.jsdelivr.net/npm/exifr/dist/lite.umd.js"></script>
   <style>
     :root {
       --bg: #0b1120;
@@ -45,6 +45,7 @@
       cursor: pointer;
       margin-top: 12px;
     }
+    .upload-btn:hover { background: var(--primary-hover); }
     .privacy-note { font-size: 0.82rem; color: var(--success); margin-top: 14px; }
     #resultSection { display: none; margin-top: 26px; }
     .preview-card {
@@ -125,7 +126,7 @@
       <p style="font-size: 1.1rem; font-weight: 600;">Tap to Select or Drop a Photo Here</p>
       <p style="color: var(--muted); font-size: 0.88rem; margin-top: 4px;">Supports JPG, JPEG, PNG, WebP, HEIC</p>
       <button class="upload-btn" type="button">Choose Image</button>
-      <div class="privacy-note">🔒 Your photos never leave your device. Everything runs locally in your browser.</div>
+      <div class="privacy-note">Your photos never leave your device. Everything runs locally in your browser.</div>
     </div>
 
     <div id="resultSection">
@@ -137,8 +138,8 @@
           <h3 id="fileNameDisplay" style="margin-bottom: 4px;"></h3>
           <p id="fileSummary" style="color: var(--muted); font-size: 0.9rem;"></p>
           <div class="actions">
-            <button class="btn-clean" id="cleanDownloadBtn">⬇ Download Clean Photo (No Metadata)</button>
-            <a id="mapBtn" class="btn-map" href="#" target="_blank" style="display:none;">📍 View GPS on Google Maps</a>
+            <button class="btn-clean" id="cleanDownloadBtn" type="button">Download Clean Photo (No Metadata)</button>
+            <a id="mapBtn" class="btn-map" href="#" target="_blank" rel="noopener noreferrer" style="display:none;">View GPS on Google Maps</a>
           </div>
         </div>
       </div>
@@ -147,7 +148,7 @@
     </div>
 
     <footer>
-      <p>Built by <a href="https://linkedin.com" target="_blank"><strong>Ajeet Kumar</strong></a> • Founder & CEO at <a href="https://linkedin.com" target="_blank"><strong>Ajeet Craft & Scale Agency (AC&SA)</strong></a></p>
+      <p>Built by <a href="https://linkedin.com" target="_blank" rel="noopener noreferrer"><strong>Ajeet Kumar</strong></a> • Founder & CEO at <a href="https://linkedin.com" target="_blank" rel="noopener noreferrer"><strong>Ajeet Craft & Scale Agency (AC&SA)</strong></a></p>
       <p style="margin-top: 6px; font-size: 0.8rem;">Open-source web utility • No server uploads • Privacy first</p>
     </footer>
   </div>
@@ -156,6 +157,23 @@
     const fileInput = document.getElementById('fileInput');
     const dropZone = document.getElementById('dropZone');
     let currentFile = null;
+    let currentObjectUrl = null;
+
+    function escapeHtml(value) {
+      return String(value)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+    }
+
+    function formatValue(val) {
+      if (val instanceof Date) return val.toLocaleString();
+      if (Array.isArray(val)) return val.join(', ');
+      if (typeof val === 'object' && val !== null) return JSON.stringify(val);
+      return String(val);
+    }
 
     dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.style.borderColor = '#3b82f6'; });
     dropZone.addEventListener('dragleave', () => { dropZone.style.borderColor = '#374151'; });
@@ -182,8 +200,9 @@
       mapBtn.style.display = 'none';
       metaOutput.innerHTML = '<p style="color:#9ca3af;">Extracting metadata...</p>';
 
-      const objectUrl = URL.createObjectURL(file);
-      previewImg.src = objectUrl;
+      if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+      currentObjectUrl = URL.createObjectURL(file);
+      previewImg.src = currentObjectUrl;
 
       document.getElementById('fileNameDisplay').textContent = file.name;
       const sizeKB = (file.size / 1024).toFixed(2);
@@ -192,22 +211,22 @@
       img.onload = () => {
         document.getElementById('fileSummary').textContent = `${file.type || 'Image'} • ${sizeKB} KB • ${img.width} × ${img.height} px`;
       };
-      img.src = objectUrl;
+      img.src = currentObjectUrl;
 
       let exifData = {};
       try {
-        exifData = await exifr.parse(file, true) || {};
+        exifData = (await exifr.parse(file, true)) || {};
       } catch (err) {
         exifData = {};
       }
 
-      if (exifData.latitude && exifData.longitude) {
+      if (typeof exifData.latitude === 'number' && typeof exifData.longitude === 'number') {
         const lat = exifData.latitude.toFixed(6);
         const lon = exifData.longitude.toFixed(6);
         gpsAlert.style.display = 'block';
-        gpsAlert.innerHTML = `⚠️ <strong>Privacy Alert:</strong> Hidden GPS coordinates found in this photo (<code>${lat}, ${lon}</code>). Anyone with this file can see where it was taken.`;
+        gpsAlert.innerHTML = `<strong>Privacy Alert:</strong> Hidden GPS coordinates found in this photo (<code>${escapeHtml(lat)}, ${escapeHtml(lon)}</code>). Anyone with this file can see where it was taken.`;
         mapBtn.style.display = 'inline-block';
-        mapBtn.href = `https://google.com{lat},${lon}`;
+        mapBtn.href = `https://www.google.com/maps?q=${encodeURIComponent(lat)},${encodeURIComponent(lon)}`;
       }
 
       const basicRows = [
@@ -220,31 +239,35 @@
       const cameraKeys = ['Make', 'Model', 'Software', 'DateTimeOriginal', 'ExposureTime', 'FNumber', 'ISO', 'FocalLength', 'LensModel', 'Flash', 'Orientation'];
       const cameraRows = cameraKeys
         .filter(k => exifData[k] !== undefined)
-        .map(k => [k, String(exifData[k])]);
+        .map(k => [k, formatValue(exifData[k])]);
 
-      const allKeys = Object.keys(exifData).filter(k => !cameraKeys.includes(k) && typeof exifData[k] !== 'object');
-      const extraRows = allKeys.map(k => [k, String(exifData[k])]);
+      const hiddenExtraKeys = new Set(['latitude', 'longitude']);
+      const extraRows = Object.keys(exifData)
+        .filter(k => !cameraKeys.includes(k) && !hiddenExtraKeys.has(k))
+        .map(k => [k, formatValue(exifData[k])]);
 
-      let html = renderTable('📄 Basic File Information', basicRows);
+      let html = renderTable('Basic File Information', basicRows);
       if (cameraRows.length) {
-        html += renderTable('📷 Camera, Device & Capture Settings', cameraRows);
+        html += renderTable('Camera, Device & Capture Settings', cameraRows);
       } else {
-        html += `<div class="meta-group"><h3>📷 Camera & EXIF Data</h3><p style="color:#9ca3af; font-size:0.9rem;">No embedded EXIF camera metadata found (social media apps like WhatsApp/Instagram usually strip this data automatically).</p></div>`;
+        html += `<div class="meta-group"><h3>Camera & EXIF Data</h3><p style="color:#9ca3af; font-size:0.9rem;">No embedded EXIF camera metadata found (social media apps like WhatsApp/Instagram usually strip this data automatically).</p></div>`;
       }
       if (extraRows.length) {
-        html += renderTable('🔍 Additional Embedded Tags', extraRows);
+        html += renderTable('Additional Embedded Tags', extraRows);
       }
 
       metaOutput.innerHTML = html;
     }
 
     function renderTable(title, rows) {
-      const trs = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
-      return `<div class="meta-group"><h3>${title}</h3><table>${trs}</table></div>`;
+      const trs = rows
+        .map(([k, v]) => `<tr><td>${escapeHtml(k)}</td><td>${escapeHtml(v)}</td></tr>`)
+        .join('');
+      return `<div class="meta-group"><h3>${escapeHtml(title)}</h3><table>${trs}</table></div>`;
     }
 
     document.getElementById('cleanDownloadBtn').addEventListener('click', () => {
-      if (!currentFile) return;
+      if (!currentFile || !currentObjectUrl) return;
       const img = new Image();
       img.onload = () => {
         const canvas = document.createElement('canvas');
@@ -252,14 +275,23 @@
         canvas.height = img.height;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0);
+
+        const isPng = currentFile.type === 'image/png';
+        const outputType = isPng ? 'image/png' : 'image/jpeg';
+        const ext = isPng ? 'png' : 'jpg';
+        const quality = isPng ? undefined : 0.95;
+
         canvas.toBlob((blob) => {
+          if (!blob) return;
+          const cleanUrl = URL.createObjectURL(blob);
           const link = document.createElement('a');
-          link.href = URL.createObjectURL(blob);
-          link.download = 'clean_' + currentFile.name.replace(/\.[^/.]+$/, "") + '.jpg';
+          link.href = cleanUrl;
+          link.download = 'clean_' + currentFile.name.replace(/\.[^/.]+$/, '') + '.' + ext;
           link.click();
-        }, 'image/jpeg', 0.95);
+          setTimeout(() => URL.revokeObjectURL(cleanUrl), 1000);
+        }, outputType, quality);
       };
-      img.src = URL.createObjectURL(currentFile);
+      img.src = currentObjectUrl;
     });
   </script>
 </body>
